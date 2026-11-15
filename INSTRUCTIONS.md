@@ -229,3 +229,25 @@ Protect it with an auth header:
 - RevenueCat MCP supports **read** and **write** tools (26 total). [Source](https://www.revenuecat.com/docs/tools/mcp/tools-reference)
 - This app defaults to **read-only MCP tool exposure** unless an upgrade token is provided.
 - Do not expose secrets to the browser (never use `NEXT_PUBLIC_*` for keys).
+
+### Which actions need an upgrade token
+
+A tool that acts on a third-party service with your credentials is only exposed
+to the model once a single-use upgrade token has been validated:
+
+| Tool | Service |
+| --- | --- |
+| `post_tweet`, `post_thread` | Twitter/X |
+| `create_github_issue`, `comment_on_issue`, `create_code_sample` | GitHub (issues and public gists) |
+| `send_slack_message`, `send_product_feedback`, `send_weekly_report` | Slack |
+| `schedule_content`, `generate_weekly_plan` | Schedules later publication on the services above |
+
+Read-only tools (searching Twitter/X and GitHub, listing scheduled content,
+reading the KPI summary) and tools that only write to this application's own
+database (publishing an artifact, logging a growth experiment) stay available.
+
+When a request asks for one of the gated actions, the guardrails classifier
+raises `needs_external_write`, the agent mints a token, sends it to your
+Telegram chat and answers with `403 requires_upgrade`. Re-run the request
+with `upgrade_token` to let it through. With `GUARDRAILS_ENABLED=false` no
+classifier runs, so the gated tools are never exposed.
