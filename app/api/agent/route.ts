@@ -16,6 +16,7 @@ import { getKnowledgeBase } from '@/lib/knowledge';
 import { upsertPublicArtifact } from '@/lib/publicArtifacts';
 import { getAgentConfig, updateAgentConfig } from '@/lib/agentConfig';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { toExecutableTools } from '@/lib/mcpTools';
 import { reflectOnInteraction, shouldSelfImprove, runSelfImprovementCycle, getDynamicKnowledge } from '@/lib/learning';
 import { postTweet, postThread, searchTweets, getMentions, isTwitterConfigured, getWeeklySocialStats, getWeeklyContentStats } from '@/lib/twitter';
 import { createIssue, commentOnIssue, createGist, searchIssues, searchRevenueCatIssues, isGitHubConfigured } from '@/lib/github';
@@ -61,7 +62,7 @@ async function listRecentRuns(limit = 10): Promise<string> {
     .join('\n');
 }
 
-function filterMcpTools(allTools: Record<string, any>, allowWrites: boolean): ToolSet {
+function filterMcpTools(allTools: ToolSet, allowWrites: boolean): ToolSet {
   if (allowWrites) return allTools as ToolSet;
 
   // Prefer an explicit allow-list for read-only access.
@@ -77,11 +78,11 @@ function filterMcpTools(allTools: Record<string, any>, allowWrites: boolean): To
     'mcp_RC_get_app_store_config',
   ]);
 
-  const filtered: Record<string, any> = {};
-  for (const [name, tool] of Object.entries(allTools)) {
-    if (allowList.has(name)) filtered[name] = tool;
+  const filtered: ToolSet = {};
+  for (const [name, mcpTool] of Object.entries(allTools)) {
+    if (allowList.has(name)) filtered[name] = mcpTool;
   }
-  return filtered as ToolSet;
+  return filtered;
 }
 
 /**
@@ -230,7 +231,7 @@ export async function POST(req: Request) {
     mcpClient.close().catch(() => undefined);
   });
 
-  const allMcpTools = await mcpClient.tools();
+  const allMcpTools = toExecutableTools(await mcpClient.tools());
   const mcpTools = filterMcpTools(allMcpTools, allowWrites);
 
   // Load self-editable config (agent identity + prompt addendum).
