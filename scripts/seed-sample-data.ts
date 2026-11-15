@@ -148,6 +148,37 @@ export async function seedSampleData() {
   }
 
   /* ================================================================== */
+  /*  Agent config — the state the seeded evolution log describes         */
+  /* ================================================================== */
+  // The evolution log below announces two generations of prompt improvements.
+  // The agent configuration has to hold the same state, otherwise the page
+  // claims an improvement the agent never received.
+  const existingConfig = await db<{ count: string }[]>`
+    select count(*)::text as count
+    from agent_config
+    where system_prompt_addendum is not null
+  `;
+  if (parseInt(existingConfig[0]?.count ?? '0', 10) === 0) {
+    await db`
+      insert into agent_config (id, system_prompt_addendum, positioning, last_editor, constraint_check)
+      values (
+        1,
+        ${'Always specify the RevenueCat SDK version in code examples. Include a Common Pitfalls section in blog posts. For MCP questions, always mention the v2 API key requirement. Keep community responses to 3-5 sentences with a link to detailed content. Never reference deprecated /v1/subscribers endpoint — use /v2/projects/{project_id}/customers instead. Schedule social media posts for Tue-Thu 9-11am PT for maximum engagement.'},
+        ${'The most technically precise RevenueCat AI advocate, trusted by developers for accurate, version-specific guidance.'},
+        'sample-data-seed',
+        ${JSON.stringify({
+          invariant: 'guardrails-and-token-gating-not-editable',
+        })}::jsonb
+      )
+      on conflict (id) do update set
+        system_prompt_addendum = excluded.system_prompt_addendum,
+        positioning = excluded.positioning,
+        last_editor = excluded.last_editor,
+        updated_at = now()
+    `;
+  }
+
+  /* ================================================================== */
   /*  Learning Journal — 8 realistic entries                             */
   /* ================================================================== */
   const existingJournal = await db<{ count: string }[]>`

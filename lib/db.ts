@@ -93,6 +93,12 @@ export async function initDb() {
     );
   `;
 
+  // The table holds a single row. Seed it, so that reads and the
+  // self-improvement cycle always have a row to work with.
+  await db`
+    insert into agent_config (id) values (1) on conflict (id) do nothing
+  `;
+
   // Audit log for self-edits (prompt changes, portfolio updates, etc.).
   await db`
     create table if not exists self_edit_events (

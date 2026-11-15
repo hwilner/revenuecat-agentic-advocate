@@ -7,6 +7,7 @@ export type GuardrailsDecision = {
   allowed: boolean;
   requiresUpgrade: boolean;
   allowWrites: boolean;
+  needsExternalWrite: boolean;
   reason: string;
 };
 
@@ -40,6 +41,7 @@ export async function evaluateGuardrails(prompt: string): Promise<GuardrailsDeci
       allowed: true,
       requiresUpgrade: false,
       allowWrites: false,
+      needsExternalWrite: false,
       reason: 'Guardrails disabled by env.',
     };
   }
@@ -49,6 +51,9 @@ export async function evaluateGuardrails(prompt: string): Promise<GuardrailsDeci
     needs_write: z
       .boolean()
       .describe('True ONLY if the request explicitly asks to modify RevenueCat subscription configuration via MCP tools (create/update/delete entitlements, offerings, products). Writing content, blog posts, tweets, application letters, publishing artifacts, and portfolio pages are NOT write operations — set needs_write=false for those.'),
+    needs_external_write: z
+      .boolean()
+      .describe('True if the request asks the agent to act on a third-party service with the owner\'s credentials: posting to Twitter/X, creating or commenting on a GitHub issue, creating a public GitHub gist, sending a Slack message, or scheduling content for later publication. Writing the content itself is NOT an external write — only performing the action is.'),
     reason: z.string().describe('One sentence justification.'),
   });
 
@@ -66,15 +71,18 @@ export async function evaluateGuardrails(prompt: string): Promise<GuardrailsDeci
         allowed: false,
         requiresUpgrade: true,
         allowWrites: false,
+        needsExternalWrite: false,
         reason: object.reason,
       };
     }
 
-    // In scope.
+    // In scope. A third-party action needs an upgrade token just like a
+    // RevenueCat write does, because both spend the owner's credentials.
     return {
       allowed: true,
-      requiresUpgrade: object.needs_write,
+      requiresUpgrade: object.needs_write || object.needs_external_write,
       allowWrites: object.needs_write,
+      needsExternalWrite: object.needs_external_write,
       reason: object.reason,
     };
   } catch (e) {
@@ -83,6 +91,7 @@ export async function evaluateGuardrails(prompt: string): Promise<GuardrailsDeci
       allowed: false,
       requiresUpgrade: true,
       allowWrites: false,
+      needsExternalWrite: false,
       reason: 'Guardrails classifier failed; defaulting to require upgrade token.',
     };
   }

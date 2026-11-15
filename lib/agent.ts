@@ -3,6 +3,7 @@ import { generateObject } from 'ai';
 import type { ToolSet } from 'ai';
 import { openai } from '@ai-sdk/openai';
 import { getKnowledgeBase } from './knowledge';
+import { runStepWithModel } from './stepRunner';
 
 export type AgentMode = 'execution' | 'interview';
 
@@ -214,6 +215,9 @@ export async function planRun(args: {
 
 /**
  * Runs one specialist step.
+ *
+ * The step is executed by `runStepWithModel`, which uses a tool-capable call
+ * when the specialist owns tools.
  */
 export async function runStep(args: {
   modelName: string;
@@ -223,19 +227,10 @@ export async function runStep(args: {
   context: string;
   tools?: ToolSet;
 }): Promise<{ text: string; meta: unknown }> {
-  const schema = z.object({
-    text: z.string(),
-    artifacts: z.any().optional(),
-    evidence: z.any().optional(),
-  });
-
-  const { object } = await generateObject({
-    model: openai(args.modelName),
+  return runStepWithModel(openai(args.modelName), {
     system: systemForSpecialist(args.specialist, args.mode),
-    prompt: `Context (shared memory):\n${args.context}\n\nYour task:\n${args.task}\n\nReturn a concise result with artifacts/evidence if relevant. Remember: you are Revvy. Write in Revvy's voice.`,
-    schema,
+    task: args.task,
+    context: args.context,
     tools: args.tools,
   });
-
-  return { text: object.text, meta: object };
 }

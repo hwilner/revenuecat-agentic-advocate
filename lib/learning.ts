@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { generateObject } from 'ai';
 import { openai } from '@ai-sdk/openai';
 import { sql } from './db';
+import { writeAgentConfig, type SqlExecutor } from './agentConfigStore';
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -262,15 +263,22 @@ Generate improvements based on patterns you see across these insights.`,
     `;
     const nextGen = parseInt(genRows[0]?.gen ?? '0', 10) + 1;
 
-    // 6. Apply improvements to agent_config
-    await sql()`
-      update agent_config set
-        system_prompt_addendum = ${object.new_addendum},
-        positioning = ${object.new_positioning},
-        last_editor = 'self-improvement-engine',
-        updated_at = now()
-      where id = 1
-    `;
+    // 6. Apply improvements to agent_config.
+    //    The write is an upsert and reports whether it landed, so the cycle
+    //    cannot announce an improvement the agent never received.
+    const written = await writeAgentConfig(sql() as unknown as SqlExecutor, {
+      systemPromptAddendum: object.new_addendum,
+      positioning: object.new_positioning,
+      editor: 'self-improvement-engine',
+    });
+
+    if (!written) {
+      // The insights stay unapplied so the next cycle can pick them up again.
+      return {
+        improved: false,
+        summary: 'Self-improvement failed: the agent configuration was not updated.',
+      };
+    }
 
     // 7. Mark used insights as applied
     if (object.insight_ids_used.length > 0) {

@@ -1,11 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  typescript: {
-    // Type errors are pre-existing from SDK version mismatches;
-    // safe to ignore during build while the app functions correctly at runtime.
-    ignoreBuildErrors: true,
-  },
+  // Type errors are not ignored: `npm run typecheck` runs the same check in
+  // CI, and a build that ships unchecked types hides real defects.
   eslint: {
     ignoreDuringBuilds: true,
   },

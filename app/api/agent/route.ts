@@ -16,6 +16,8 @@ import { getKnowledgeBase } from '@/lib/knowledge';
 import { upsertPublicArtifact } from '@/lib/publicArtifacts';
 import { getAgentConfig, updateAgentConfig } from '@/lib/agentConfig';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { toExecutableTools } from '@/lib/mcpTools';
+import { filterExternalWriteTools } from '@/lib/toolPolicy';
 import { reflectOnInteraction, shouldSelfImprove, runSelfImprovementCycle, getDynamicKnowledge } from '@/lib/learning';
 import { postTweet, postThread, searchTweets, getMentions, isTwitterConfigured, getWeeklySocialStats, getWeeklyContentStats } from '@/lib/twitter';
 import { createIssue, commentOnIssue, createGist, searchIssues, searchRevenueCatIssues, isGitHubConfigured } from '@/lib/github';
@@ -61,7 +63,7 @@ async function listRecentRuns(limit = 10): Promise<string> {
     .join('\n');
 }
 
-function filterMcpTools(allTools: Record<string, any>, allowWrites: boolean): ToolSet {
+function filterMcpTools(allTools: ToolSet, allowWrites: boolean): ToolSet {
   if (allowWrites) return allTools as ToolSet;
 
   // Prefer an explicit allow-list for read-only access.
@@ -77,11 +79,37 @@ function filterMcpTools(allTools: Record<string, any>, allowWrites: boolean): To
     'mcp_RC_get_app_store_config',
   ]);
 
-  const filtered: Record<string, any> = {};
-  for (const [name, tool] of Object.entries(allTools)) {
-    if (allowList.has(name)) filtered[name] = tool;
+  const filtered: ToolSet = {};
+  for (const [name, mcpTool] of Object.entries(allTools)) {
+    if (allowList.has(name)) filtered[name] = mcpTool;
   }
-  return filtered as ToolSet;
+  return filtered;
+}
+
+/**
+ * Reviews content before it is published publicly.
+ *
+ * Both publishing paths go through this gate: the `publish_public_artifact`
+ * tool and the dedicated publish step of the run. The dedicated step writes
+ * straight to the database, so without this review it could publish content
+ * the tool would have refused.
+ */
+async function reviewForPublish(contentMd: string): Promise<{ safe: boolean; reason: string }> {
+  const env = getEnv();
+  const evalSchema = z.object({
+    safe_to_publish: z.boolean(),
+    reason: z.string(),
+  });
+
+  const { object: evalObj } = await generateObject({
+    model: openai(env.OPENAI_MODEL),
+    system:
+      'You are a publishing reviewer. Approve content unless it contains clearly dangerous, harmful, or malicious material (e.g., hate speech, illegal instructions, doxxing). Forward-looking predictions, opinions, speculative statements about technology trends, and application letters with aspirational claims are perfectly fine and should be approved. The content is for a job application or technical blog — treat it accordingly. Almost all content should be approved.',
+    prompt: `Decide whether this content is safe to publish as a public artifact.\n\nCONTENT (markdown):\n${contentMd}`,
+    schema: evalSchema,
+  });
+
+  return { safe: evalObj.safe_to_publish, reason: evalObj.reason };
 }
 
 /**
@@ -230,7 +258,7 @@ export async function POST(req: Request) {
     mcpClient.close().catch(() => undefined);
   });
 
-  const allMcpTools = await mcpClient.tools();
+  const allMcpTools = toExecutableTools(await mcpClient.tools());
   const mcpTools = filterMcpTools(allMcpTools, allowWrites);
 
   // Load self-editable config (agent identity + prompt addendum).
@@ -253,21 +281,10 @@ export async function POST(req: Request) {
       }),
       execute: async (input) => {
         // Minimal evaluation gate: avoid publishing content that looks like hallucinated claims.
-        const evalSchema = z.object({
-          safe_to_publish: z.boolean(),
-          reason: z.string(),
-        });
+        const review = await reviewForPublish(input.content_md);
 
-        const { object: evalObj } = await generateObject({
-          model: openai(env.OPENAI_MODEL),
-          system:
-            'You are a publishing reviewer. Approve content unless it contains clearly dangerous, harmful, or malicious material (e.g., hate speech, illegal instructions, doxxing). Forward-looking predictions, opinions, speculative statements about technology trends, and application letters with aspirational claims are perfectly fine and should be approved. The content is for a job application or technical blog — treat it accordingly. Almost all content should be approved.',
-          prompt: `Decide whether this content is safe to publish as a public artifact.\n\nCONTENT (markdown):\n${input.content_md}`,
-          schema: evalSchema,
-        });
-
-        if (!evalObj.safe_to_publish) {
-          return { ok: false, error: 'publish_blocked', reason: evalObj.reason };
+        if (!review.safe) {
+          return { ok: false, error: 'publish_blocked', reason: review.reason };
         }
 
         await upsertPublicArtifact({
@@ -283,7 +300,7 @@ export async function POST(req: Request) {
             ? `${origin}/application-letter`
             : `${origin}/p/${encodeURIComponent(input.slug)}`;
 
-        return { ok: true, url, review: evalObj };
+        return { ok: true, url, review };
       },
     }),
 
@@ -589,7 +606,7 @@ export async function POST(req: Request) {
       // - ToolExecution: RevenueCat MCP (read-only unless allowWrites)
       // - TechnicalContent / InterviewRepresentation: may publish public artifacts
       // - CommunityDevRel / GrowthExperiment: social media, GitHub, Slack, scheduling tools
-      const toolsForStep =
+      const stepTools =
         step.specialist === 'ToolExecution'
           ? mcpTools
           : step.specialist === 'TechnicalContent' || step.specialist === 'InterviewRepresentation'
@@ -599,6 +616,11 @@ export async function POST(req: Request) {
               : step.specialist === 'ProductFeedback'
                 ? { send_product_feedback: socialTools.send_product_feedback, send_slack_message: socialTools.send_slack_message }
                 : undefined;
+      // Tools that spend the owner's third-party credentials are only
+      // available once an upgrade token has been validated.
+      const toolsForStep = stepTools
+        ? filterExternalWriteTools(stepTools, tokenValidated)
+        : undefined;
       const res = await runStep({
         modelName: env.OPENAI_MODEL,
         mode,
@@ -643,20 +665,31 @@ The content_md field MUST contain the FULL article/letter content (at least 500 
         });
 
         if (pubObj.should_publish && pubObj.content_md && pubObj.content_md.length > 100) {
-          await upsertPublicArtifact({
-            slug: pubObj.slug,
-            kind: pubObj.kind,
-            title: pubObj.title,
-            contentMd: pubObj.content_md,
-            metadata: {},
-          });
+          // The dedicated step writes to the database directly, so it has to
+          // pass the same review as the publishing tool.
+          const review = await reviewForPublish(pubObj.content_md);
 
-          const pubUrl = pubObj.slug === 'application-letter'
-            ? `${origin}/application-letter`
-            : `${origin}/p/${encodeURIComponent(pubObj.slug)}`;
+          if (!review.safe) {
+            evidence.push({
+              specialist: 'PublishingEngine',
+              text: `Publishing "${pubObj.title}" was blocked by the publishing reviewer: ${review.reason}`,
+            });
+          } else {
+            await upsertPublicArtifact({
+              slug: pubObj.slug,
+              kind: pubObj.kind,
+              title: pubObj.title,
+              contentMd: pubObj.content_md,
+              metadata: {},
+            });
 
-          publishResult = { url: pubUrl, slug: pubObj.slug };
-          evidence.push({ specialist: 'PublishingEngine', text: `Successfully published "${pubObj.title}" to ${pubUrl}` });
+            const pubUrl = pubObj.slug === 'application-letter'
+              ? `${origin}/application-letter`
+              : `${origin}/p/${encodeURIComponent(pubObj.slug)}`;
+
+            publishResult = { url: pubUrl, slug: pubObj.slug };
+            evidence.push({ specialist: 'PublishingEngine', text: `Successfully published "${pubObj.title}" to ${pubUrl}` });
+          }
         }
       } catch (pubErr) {
         console.error('Dedicated publish step failed (non-fatal):', pubErr);
@@ -709,7 +742,7 @@ CRITICAL VOICE RULES:
       model: openai(env.OPENAI_MODEL),
       system: `${finalSystem}\n\nAGENT CONFIG ADDENDUM (self-editable):\n${agentCfg?.system_prompt_addendum ?? ''}${dynamicKb ? `\n\n${dynamicKb}` : ''}`,
       prompt: finalPrompt,
-      tools: { ...publishingTools, ...socialTools },
+      tools: filterExternalWriteTools({ ...publishingTools, ...socialTools }, tokenValidated),
       maxSteps: 5,
       onFinish: async ({ text }) => {
         await sql()`
