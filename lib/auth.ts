@@ -23,3 +23,14 @@ export function getSecretFromRequest(req: Request): string | null {
   const { searchParams } = new URL(req.url);
   return searchParams.get('token');
 }
+
+/**
+ * Checks a request against a shared secret.
+ *
+ * The secret is read from the `Authorization` header or, for the legacy
+ * callers, from the `?token=` query parameter.
+ */
+export function hasSecret(req: Request, expected: string): boolean {
+  const token = getSecretFromRequest(req);
+  return token !== null && token === expected;
+}

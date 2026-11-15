@@ -254,6 +254,19 @@ build failure.
 - This app defaults to **read-only MCP tool exposure** unless an upgrade token is provided.
 - Do not expose secrets to the browser (never use `NEXT_PUBLIC_*` for keys).
 
+### The /api/seed route
+
+`/api/seed` triggers the database initialization and the sample data seeding.
+It performs the same privileged work as `/api/admin/init`, so it is protected
+by the same secret:
+
+```bash
+curl -sS https://YOUR_DOMAIN/api/seed \
+  -H "authorization: Bearer $INIT_SECRET"
+```
+
+(The legacy `?token=INIT_SECRET` form works as well.)
+
 ### Which actions need an upgrade token
 
 A tool that acts on a third-party service with your credentials is only exposed

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getEnv } from '@/lib/env';
-import { getSecretFromRequest } from '@/lib/auth';
+import { hasSecret } from '@/lib/auth';
 import { shouldSelfImprove, runSelfImprovementCycle, getLearningStats } from '@/lib/learning';
 import { processDueScheduledItems, getKPISummary } from '@/lib/scheduler';
 import { getWeeklySocialStats } from '@/lib/twitter';
@@ -20,9 +20,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET(req: Request) {
   const env = getEnv();
-  const token = getSecretFromRequest(req);
-
-  if (!token || token !== env.CRON_SECRET) {
+  if (!hasSecret(req, env.CRON_SECRET)) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
 

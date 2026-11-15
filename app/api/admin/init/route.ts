@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { initDb } from '@/lib/db';
 import { getEnv } from '@/lib/env';
-import { getSecretFromRequest } from '@/lib/auth';
+import { hasSecret } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,9 +17,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET(req: Request) {
   const env = getEnv();
-  const token = getSecretFromRequest(req);
-
-  if (!token || token !== env.INIT_SECRET) {
+  if (!hasSecret(req, env.INIT_SECRET)) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
 
