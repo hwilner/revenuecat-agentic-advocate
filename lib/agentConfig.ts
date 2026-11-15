@@ -23,9 +23,14 @@ export async function getAgentConfig(): Promise<AgentConfig | null> {
 
   const row = rows[0];
   if (!row) return null;
-  // Strip id.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { id, ...cfg } = row;
+  // The `id` of the single-row table is not part of the public configuration.
+  const cfg: AgentConfig = {
+    agent_name: row.agent_name,
+    positioning: row.positioning,
+    system_prompt_addendum: row.system_prompt_addendum,
+    portfolio_links: row.portfolio_links,
+    updated_at: row.updated_at,
+  };
   return cfg;
 }
 

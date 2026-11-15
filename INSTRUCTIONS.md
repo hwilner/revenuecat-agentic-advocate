@@ -224,6 +224,30 @@ Protect it with an auth header:
 
 ---
 
+## 11) Development
+
+The repository has no test framework of its own; it uses the Node.js test
+runner and the TypeScript compiler, so no extra dependency is needed.
+
+```bash
+npm ci           # install the dependencies
+npm run typecheck # tsc --noEmit
+npm run lint      # next lint
+npm test          # node --test over tests/
+npm run check:sql # every SQL statement against the declared table schemas
+npm run build     # production build (also type checks)
+```
+
+`.github/workflows/ci.yml` runs all of these on every push to `main` and on
+every pull request.
+
+`npm run check:sql` reads the table schemas from the `create table`
+statements of the repository itself and compares every SQL statement against
+them. A statement that names a column the table does not have fails at
+runtime; when the failure sits behind a `catch`, the page silently renders
+without the data it promises. The guard turns that class of defect into a
+build failure.
+
 ## Notes / Safety
 
 - RevenueCat MCP supports **read** and **write** tools (26 total). [Source](https://www.revenuecat.com/docs/tools/mcp/tools-reference)

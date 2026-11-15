@@ -68,14 +68,19 @@ export default async function EvolutionPage() {
   /*  Load learning journal entries (per-interaction reflections)         */
   /* ------------------------------------------------------------------ */
   try {
+    // The journal stores the run id in `source_run_id` and the category in
+    // `kind`; both columns were named wrongly, so the query always failed and
+    // the section below stayed empty.
     journalEntries = await sql()<LearningJournalEntry[]>`
-      select id, created_at, run_id, insight, category, applied
+      select id, created_at, source_run_id as run_id, insight, kind as category, applied
       from learning_journal
       order by created_at desc
       limit 30
     `;
-  } catch {
-    /* Table may not exist yet */
+  } catch (e) {
+    // The table may not exist yet. A failed query must not be silent, or a
+    // broken query is indistinguishable from an empty journal.
+    console.error('Failed to load the learning journal:', e);
   }
 
   /* ------------------------------------------------------------------ */

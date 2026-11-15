@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "check:sql": "node --experimental-strip-types tools/check_sql_columns.ts"
   },
   "dependencies": {
     "@ai-sdk/mcp": "^1.0.0",
